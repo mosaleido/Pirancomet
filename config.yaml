@@ -1,0 +1,27 @@
+# Settings. An empty value uses the default. If the environment variable PIRANCOMET_<NAME IN UPPERCASE> is set, it takes precedence (e.g. PIRANCOMET_HOME).
+# Each value is one line of the form "name: value". There is no nesting.
+
+# Root of the storage folder. If empty, ~/.pirancomet
+home:
+# Where Claude Code keeps its conversation transcripts. If empty, ~/.claude/projects
+transcripts:
+# The claude executable called by labeling and the round. If empty, it is looked up on PATH
+claude_bin:
+
+# Model name used for labeling (passed as-is to claude --model)
+label_model: sonnet
+# Minimum interval (hours) between AI calls for labeling
+label_every_hours: 3
+# Upper limit on characters passed in one labeling run
+label_max_chars: 60000
+# Seconds to wait for the AI's reply
+label_wait_sec: 600
+
+# Scoring: half-life of recency (days) and the lower bound of the weight for old items
+half_days: 30
+floor: 0.3
+# Size of a topic cluster and its sliding step, used for topic search (in number of utterances)
+seg_size: 8
+seg_step: 4
+# Interval (hours) for rebuilding the whole index
+full_rebuild_hours: 24
