@@ -8,7 +8,8 @@ One run (one AI call):
   1. Compare each conversation's bookmark (up to which line it is labeled) with the current line count of the copy.
   2. Starting from the most recently active conversation, take everything after the bookmark and move on to the next conversation until the counted text reaches label_max_chars (default 60,000 characters).
   3. At the head of each conversation, attach a few exchanges just before the bookmark as "read only, not labeled".
-  4. Call claude once with no tools (the instruction text is the body of talk_label_agent.md).
+  4. Call the AI once with no tools (the instruction text is the body of talk_label_agent.md).
+     The AI is claude, or, when label_api_url is set, an OpenAI-compatible chat completions endpoint.
   5. Only when labels came back for every user utterance handed over, place the labels and advance the bookmarks. If any is missing, place nothing.
   The AI is called at most once per label_every_hours (default 3 hours).
 
@@ -23,9 +24,13 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
@@ -38,6 +43,8 @@ MAX_CHARS = paths.num("label_max_chars", 60000)
 EVERY_HOURS = paths.num("label_every_hours", 3)
 WAIT_SEC = paths.num("label_wait_sec", 600)
 MODEL = paths.get("label_model", "sonnet")
+API_URL = paths.get("label_api_url", "")
+API_KEY_ENV = paths.get("label_api_key_env", "")
 LEAD_LINES = 6
 COUNT_WHO = ("user", "dialog_answer", "AI")
 LABEL_WHO = "user"
@@ -189,7 +196,8 @@ def check(batch, ans):
             key = (str(a["file"]), int(a["line"]))
         except (KeyError, TypeError, ValueError):
             continue
-        tags = [t for t in (a.get("tags") or []) if t in TAGS]
+        tags = a.get("tags")
+        tags = [t for t in tags if t in TAGS] if isinstance(tags, list) else []
         if key in want and tags:
             got[key] = {"tags": tags, "topic": str(a.get("topic") or "")[:40]}
     return got, len(want - set(got))
@@ -269,6 +277,57 @@ def run_once(dry=False):
 
 
 def ask(prompt):
+    return ask_api(prompt) if API_URL else ask_claude(prompt)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the key to another address, so it is treated as a failure."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def ask_api(prompt):
+    """Error messages never include the key, the URL, or what the server sent back (any of them may contain the key)."""
+    headers = {"Content-Type": "application/json"}
+    if API_KEY_ENV:
+        key = os.environ.get(API_KEY_ENV, "").strip()
+        if not key:
+            raise Stop("The environment variable named by label_api_key_env is not set")
+        headers["Authorization"] = "Bearer " + key
+    body = json.dumps({"model": MODEL, "messages": [{"role": "user", "content": prompt}], "stream": False})
+    t0 = time.time()
+    try:
+        url = API_URL.rstrip("/") + "/chat/completions"
+        handlers = [_NoRedirect()]
+        if urllib.parse.urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1"):
+            handlers.append(urllib.request.ProxyHandler({}))  # never send a local call through a proxy
+        req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers)
+        with urllib.request.build_opener(*handlers).open(req, timeout=WAIT_SEC) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise Stop("The AI usage limit was reached (HTTP 429)")
+        raise Stop("The AI returned HTTP %d. Check label_api_url, label_model and the key" % e.code)
+    except Exception as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, socket.timeout):
+            raise Stop("The AI did not reply within %d seconds" % WAIT_SEC)
+        raise Stop("Cannot call the AI (%s). Check label_api_url and the key" % type(reason).__name__)
+    try:
+        d = json.loads(raw.decode("utf-8"))
+        text = d["choices"][0]["message"]["content"]
+        if not isinstance(text, str):
+            raise TypeError
+        u = d.get("usage") or {}
+        use = {"sec": round(time.time() - t0, 1), "in": int(u.get("prompt_tokens") or 0),
+               "out": int(u.get("completion_tokens") or 0)}
+    except (ValueError, LookupError, TypeError, AttributeError):
+        raise Stop("Cannot read the AI reply")
+    return text, use
+
+
+def ask_claude(prompt):
     exe = paths.claude_bin()
     if not exe:
         raise Stop("claude not found (PATH or claude_bin in config.yaml)")

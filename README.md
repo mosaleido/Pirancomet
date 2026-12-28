@@ -4,7 +4,7 @@ Nickname: Yggdrasil.
 
 A small tool that stores your conversation records (Claude Code transcripts) and other text locally and lets you search them by words.
 It handles text only (audio is out of scope). It needs no external packages (Python standard library only).
-Everything runs on your own machine. Storing and searching work even without an internet connection.
+Storing and searching run entirely on your own machine and work even without an internet connection. Labeling sends conversation excerpts to the AI you choose (see "Choosing the AI for labeling").
 
 ## What it does
 
@@ -28,8 +28,8 @@ Not included: audio, paid features, per-theme summary pages.
 ## Requirements
 
 - Python 3.9 or later (with SQLite full-text search FTS5; ordinary distributions have it)
-- To use labeling, `claude` (Claude Code) must be on your PATH. Storing and searching work without labeling.
-- Labeling calls `claude` to have an AI attach the tags, so it needs an internet connection. Storing and searching work even without a network (confirmed in a test on 2026-12-13). Without a network, labeling prints "Labeling spawned" and ends, no tags are attached, and utterances stay as "not yet labeled".
+- To use labeling, you need one of: `claude` (Claude Code) on your PATH (the default), or an OpenAI-compatible chat completions endpoint (see "Choosing the AI for labeling"). Storing and searching work without labeling.
+- Storing and searching work without a network (confirmed in a test on 2026-12-13). With the default (`claude`), labeling needs an internet connection: without one, the round still prints "Labeling spawned", no tags are attached, and utterances stay as "not yet labeled". With an endpoint on your own machine, labeling needs neither `claude` nor the internet.
 - If your machine only has the name `python3`, read `python` as `python3` in this document and in the hook example (`hooks-example.json`). It has not been tested on a Mac, so there is no track record there.
 
 ## Installing with Claude Code
@@ -62,7 +62,36 @@ Not included: audio, paid features, per-theme summary pages.
    - Windows: `schtasks /Create /SC HOURLY /TN Pirancomet-Round /TR "python <folder>\round.py"`
 
    The round has only two steps: the index refresh (`talk_index --refresh`) and labeling (`talk_label --spawn`).
-   Only labeling calls the AI (`claude`), and at most once per `label_every_hours` (default 3 hours).
+   Only labeling calls the AI, and at most once per `label_every_hours` (default 3 hours).
+
+## Choosing the AI for labeling
+
+By default labeling calls `claude`. To use another AI, set these in `config.yaml` (or as environment variables `PIRANCOMET_LABEL_API_URL`, and so on).
+
+| Setting | Meaning |
+|---|---|
+| `label_api_url` | Base URL of an OpenAI-compatible API. Labeling sends one request to `<URL>/chat/completions`. Empty means `claude` |
+| `label_model` | Model name as the endpoint knows it (change it from `sonnet`) |
+| `label_api_key_env` | Name of the environment variable that holds the API key. The key itself does not go in `config.yaml`. Empty means no key |
+
+Ollama on the same machine:
+
+    label_api_url: http://localhost:11434/v1
+    label_model: <a name shown by "ollama list">
+
+An endpoint that needs a key (the variable must also be visible to the scheduler that runs the round):
+
+    label_api_url: https://<the vendor's base URL>/v1
+    label_model: <model name>
+    label_api_key_env: MY_LABEL_API_KEY
+
+- To try it: `python <folder>/talk_label.py --run`. If it fails, it prints "Stopped: ..." or why no labels were placed, places nothing, and tries the same utterances again next time (at least `label_every_hours` later).
+- Labels are placed only when every user utterance handed over gets one back. A small model may often fail this.
+- The model must be able to read the whole request. One run passes up to `label_max_chars` characters of conversation (plus instructions). Ollama cuts off input that is longer than its context length, which makes the run fail; raise the context length (environment variable `OLLAMA_CONTEXT_LENGTH` of the Ollama server) or lower `label_max_chars`.
+- A slow local model may need a larger `label_wait_sec`.
+- With a cloud endpoint, the conversation excerpts are sent to that vendor.
+- This setting changes only the AI that does the labeling. What gets stored and labeled as conversations is still Claude Code transcripts.
+- What has been tried: on 2026-12-28, one run on Windows with Ollama 0.40.26 and `qwen3:30b-a3b-instruct-2507-q4_K_M`, a made-up conversation of 7 lines (4 user utterances): all 4 got labels and search found them (about 95 seconds, `claude` not on PATH). A second run with 20 user utterances and `label_max_chars: 1500` also labeled all of them (about 114 seconds). Key handling and failures (HTTP 401 / 429 / 500, connection refused, time limit, broken or incomplete replies) were tried only against a stand-in server. LM Studio, cloud APIs, long conversations, and a machine with the network physically disconnected have not been tried
 
 ## How to use the search entry point
 
@@ -101,7 +130,7 @@ To import non-conversation text:
 
 ## Connecting AIs other than Claude Code
 
-**There is no track record yet of trying this with any AI other than Claude Code.**
+**This section is about the search entry point. There is no track record yet of connecting it to any AI tool other than Claude Code.**
 What follows is a procedure that "should work" if you follow each vendor's official guide (what I read on 2026-12-12).
 Where the official guide could not confirm something, I wrote "could not confirm". Screen names and steps may change when vendors change them.
 
@@ -177,5 +206,5 @@ Even if you delete the index, `--build` can rebuild it from the original records
 
 ## Settings (config.yaml)
 
-Storage location, labeling model, call interval, character limit, scoring (recency half-life, etc.).
+Storage location, labeling AI and model, call interval, character limit, scoring (recency half-life, etc.).
 Every item can be overridden with the environment variable `PIRANCOMET_<NAME IN UPPERCASE>`.

@@ -5,11 +5,16 @@
 home:
 # Where Claude Code keeps its conversation transcripts. If empty, ~/.claude/projects
 transcripts:
-# The claude executable called by labeling and the round. If empty, it is looked up on PATH
+# The claude executable called by labeling (not used when label_api_url is set). If empty, it is looked up on PATH
 claude_bin:
 
-# Model name used for labeling (passed as-is to claude --model)
+# Model name used for labeling (passed as-is to claude --model, or as "model" to label_api_url)
 label_model: sonnet
+# Empty: labeling calls claude. Otherwise the base URL of an OpenAI-compatible API, and labeling calls <URL>/chat/completions
+# (e.g. http://localhost:11434/v1 for Ollama). Set label_model to a model that the endpoint has
+label_api_url:
+# NAME of the environment variable that holds the API key (do not write the key itself here). Empty: no key is sent
+label_api_key_env:
 # Minimum interval (hours) between AI calls for labeling
 label_every_hours: 3
 # Upper limit on characters passed in one labeling run
